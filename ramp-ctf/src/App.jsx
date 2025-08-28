@@ -1,61 +1,66 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-// === PASTE THE EXTRACTED URL HERE ===
+// Paste the extracted URL (must return a single English word in plain text)
 const FLAG_URL = "https://wgg522pwivhvi5gqsn675gth3q0otdja.lambda-url.us-east-1.on.aws/636172";
 
 export default function App() {
   const [flag, setFlag] = useState("");
+  const [typed, setTyped] = useState("");
   const [isLoading, setIsLoading] = useState(true);
-  const [typed, setTyped] = useState("");     // revealed characters so far
-  const [started, setStarted] = useState(false); // ensure animation runs once
 
-  // 1) Fetch the flag using browser APIs (no external libs)
+  // Refs to prevent double work in React 18 StrictMode (dev)
+  const fetchStarted = useRef(false);
+  const typingStarted = useRef(false);
+  const intervalIdRef = useRef(null);
+
+  // 1) Fetch the flag (once)
   useEffect(() => {
-    let cancelled = false;
+    if (fetchStarted.current) return; // guard double-invoke
+    fetchStarted.current = true;
 
+    const ac = new AbortController();
     (async () => {
       try {
-        const res = await fetch(FLAG_URL, {
-          method: "GET",
-          headers: { Accept: "text/plain" },
-          cache: "no-cache",
-        });
-        const text = await res.text();
-        if (!cancelled) {
-          setFlag(String(text || "").trim());
-          setIsLoading(false);
-        }
+        const res = await fetch(FLAG_URL, { signal: ac.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = (await res.text()).trim();
+        setFlag(text);
       } catch (err) {
-        if (!cancelled) {
-          setFlag("ERROR_LOADING_FLAG");
-          setIsLoading(false);
-        }
+        console.error("Fetch error:", err);
+        setFlag("ERROR_LOADING_FLAG");
+      } finally {
+        setIsLoading(false);
       }
     })();
 
-    return () => {
-      cancelled = true;
-    };
+    return () => ac.abort();
   }, []);
 
-  // 2) Typewriter: 500ms/char, starts after load, runs once
+  // 2) Typewriter: 500ms per char, start after load, run once
   useEffect(() => {
-    if (isLoading || started || !flag) return;
+    if (isLoading) return;
+    if (!flag) return;
+    if (typingStarted.current) return; // ensure once
 
-    setStarted(true);
+    typingStarted.current = true;
     setTyped("");
-
     let i = 0;
-    const intervalId = setInterval(() => {
+
+    intervalIdRef.current = setInterval(() => {
       i += 1;
       setTyped(flag.slice(0, i));
-      if (i >= flag.length) clearInterval(intervalId);
+      if (i >= flag.length) {
+        clearInterval(intervalIdRef.current);
+        intervalIdRef.current = null;
+      }
     }, 500);
 
-    return () => clearInterval(intervalId);
-  }, [flag, isLoading, started]);
+    return () => {
+      if (intervalIdRef.current) clearInterval(intervalIdRef.current);
+    };
+  }, [flag, isLoading]);
 
-  // 3) UI
+  // UI
   if (isLoading) return <div>Loading...</div>;
 
   return (
@@ -68,9 +73,8 @@ export default function App() {
 }
 
 /*
-==========================
- Bonus (Step 2 script)
-==========================
+Bonus (script used on the challenge page to extract the URL):
+
 const url = [...document.querySelectorAll(
   'section[data-id^="92"] article[data-class$="45"] div[data-tag*="78"] b.ref[value]'
 )].map(el => el.getAttribute('value')).join('');
